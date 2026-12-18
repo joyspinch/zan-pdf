@@ -1,0 +1,7 @@
+{
+  "pdf_document": {
+    "arc": true,
+    "out": "tests/conformance/pdf_document.out",
+    "src": "tests/conformance/pdf_document.zan"
+  }
+}
