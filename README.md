@@ -96,5 +96,5 @@ double w = page.MeasureText("Hello", PdfFont.Helvetica(), 12);   // 27.336 点
 
 ## 放置
 
-包约定：`packages/Zan.Pdf/src/Zan/Pdf/*.zan`。
+包约定：`.zan-packages/Zan.Pdf/src/Zan/Pdf/*.zan`。
 文档类能力（PDF / Office / 图片）走独立包并单独版本化，不进 stdlib。
