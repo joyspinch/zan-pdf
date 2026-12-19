@@ -40,7 +40,7 @@ public class PdfBuffer {
         }
         byte[] bigger = new byte[(int)cap];
         if (this.count > 0) {
-            NativeMemory.Copy((nint)bigger, (nint)this.data, this.count);
+            Buffer.BlockCopy(this.data, 0, bigger, 0, this.count);
         }
         this.data = bigger;
     }
@@ -52,7 +52,7 @@ public class PdfBuffer {
         if (len <= 0) { return; }
         int p = this.count;
         if ((long)p + (long)len > (long)this.data.Length) { this.Ensure(len); }
-        NativeMemory.Copy((nint)this.data + (nint)p, (nint)text, len);
+        Buffer.CopyString(text, 0, this.data, p, len);
         this.count = p + len;
     }
 
@@ -82,7 +82,7 @@ public class PdfBuffer {
         int n = other.count;
         int p = this.count;
         if ((long)p + (long)n > (long)this.data.Length) { this.Ensure(n); }
-        NativeMemory.Copy((nint)this.data + (nint)p, (nint)other.data, n);
+        Buffer.BlockCopy(other.data, 0, this.data, p, n);
         this.count = p + n;
     }
 
@@ -293,7 +293,7 @@ public class PdfBuffer {
     public byte[] ToArray() {
         byte[] out2 = new byte[this.count];
         if (this.count > 0) {
-            NativeMemory.Copy((nint)out2, (nint)this.data, this.count);
+            Buffer.BlockCopy(this.data, 0, out2, 0, this.count);
         }
         return out2;
     }

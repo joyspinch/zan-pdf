@@ -390,7 +390,7 @@ public static class PdfWriter {
             int lo = v & 15;
             buf[6] = (byte)(hi < 10 ? hi + 48 : hi + 55);
             buf[7] = (byte)(lo < 10 ? lo + 48 : lo + 55);
-            return NativeMemory.GetString((nint)buf, 6, 2);
+            return Buffer.GetString(buf, 6, 2);
         }
         int x = v;
         while (x > 0 && p > 0) {
@@ -399,7 +399,7 @@ public static class PdfWriter {
             buf[p] = (byte)(nib < 10 ? nib + 48 : nib + 55);
             x = x >> 4;
         }
-        return NativeMemory.GetString((nint)buf, p, 8 - p);
+        return Buffer.GetString(buf, p, 8 - p);
     }
 
     // 直写转义后的 PDF 字面量字节流（零字符级 Substring/Concat 分配）。
