@@ -41,9 +41,9 @@ public struct PdfColor {
     // 从 0..255 的分量构造。
     public static PdfColor FromRgb(int r, int g, int b) {
         return new PdfColor(
-            PdfColor.Clamp01(r / 255.0),
-            PdfColor.Clamp01(g / 255.0),
-            PdfColor.Clamp01(b / 255.0));
+            DetMath.Clamp(r / 255.0, 0.0, 1.0),
+            DetMath.Clamp(g / 255.0, 0.0, 1.0),
+            DetMath.Clamp(b / 255.0, 0.0, 1.0));
     }
 
     // 十六进制颜色（`#rrggbb`，大小写皆可）。
@@ -67,12 +67,6 @@ public struct PdfColor {
             a.R + (b.R - a.R) * k,
             a.G + (b.G - a.G) * k,
             a.B + (b.B - a.B) * k);
-    }
-
-    private static double Clamp01(double v) {
-        if (v < 0.0) { return 0.0; }
-        if (v > 1.0) { return 1.0; }
-        return v;
     }
 
     private static int HexByte(string pair) {
