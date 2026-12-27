@@ -121,10 +121,13 @@ public class PdfPage {
 
     // 文本行数（`\n` 分隔；空串算一行）。
     public static int CountLines(string text) {
-        if (text == null || text.Length == 0) { return 1; }
+        if (text == null) { return 1; }
+        int len = text.Length;
+        if (len == 0) { return 1; }
+        nint tp = (nint)text;
         int lines = 1;
-        for (int i = 0; i < text.Length; i = i + 1) {
-            if (text[i] == 10) { lines = lines + 1; }
+        for (int i = 0; i < len; i = i + 1) {
+            if (NativeMemory.At<byte>(tp, i) == 10) { lines = lines + 1; }
         }
         return lines;
     }

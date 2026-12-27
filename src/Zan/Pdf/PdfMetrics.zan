@@ -5,21 +5,40 @@ namespace Zan.Pdf;
 
 // 字体度量工具（内部用）。
 public static class PdfMetrics {
-    // 解析逗号分隔的宽度表。
+    // 解析逗号分隔的宽度表（零 Substring 与中间 List 分配）。
     public static int[] Parse(string csv) {
-        List<int> values = new List<int>();
-        int i = 0;
+        if (csv == null) { return new int[0]; }
         int n = csv.Length;
-        while (i < n) {
-            int start = i;
-            while (i < n && csv[i] != 44) { i = i + 1; }
-            string part = csv.Substring(start, i - start);
-            values.Add(PdfMetrics.ToInt(part));
-            if (i < n) { i = i + 1; }
+        if (n == 0) { return new int[0]; }
+        nint sp = (nint)csv;
+        int count = 1;
+        for (int i = 0; i < n; i = i + 1) {
+            if (NativeMemory.At<byte>(sp, i) == 44) {
+                count = count + 1;
+            }
         }
-        int[] result = new int[values.Count];
-        for (int k = 0; k < values.Count; k = k + 1) {
-            result[k] = values[k];
+        if (NativeMemory.At<byte>(sp, n - 1) == 44) {
+            count = count - 1;
+        }
+        int[] result = new int[count];
+        nint rp = (nint)result;
+        int k = 0;
+        int idx = 0;
+        while (idx < n && k < count) {
+            int val = 0;
+            while (idx < n) {
+                int c = (int)NativeMemory.At<byte>(sp, idx);
+                if (c == 44) {
+                    idx = idx + 1;
+                    break;
+                }
+                if (c >= 48 && c <= 57) {
+                    val = val * 10 + (c - 48);
+                }
+                idx = idx + 1;
+            }
+            NativeMemory.At<int>(rp, k) = val;
+            k = k + 1;
         }
         return result;
     }
@@ -27,24 +46,10 @@ public static class PdfMetrics {
     // 定长表（等宽字体）。
     public static int[] Fixed(int width) {
         int[] result = new int[95];
+        nint rp = (nint)result;
         for (int i = 0; i < 95; i = i + 1) {
-            result[i] = width;
+            NativeMemory.At<int>(rp, i) = width;
         }
         return result;
-    }
-
-    // 文本转整数（容错：非法字符按 0）。
-    private static int ToInt(string text) {
-        if (text == null) { return 0; }
-        int value = 0;
-        bool any = false;
-        for (int i = 0; i < text.Length; i = i + 1) {
-            int c = text[i];
-            if (c < 48 || c > 57) { continue; }
-            value = value * 10 + (c - 48);
-            any = true;
-        }
-        if (!any) { return 0; }
-        return value;
     }
 }

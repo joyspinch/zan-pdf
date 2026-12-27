@@ -165,11 +165,12 @@ public class PdfFont {
         if (start < 0) { start = 0; }
         if (end > text.Length) { end = text.Length; }
         if (end <= start) { return 0.0; }
+        nint tp = (nint)text;
         if (this.IsCjk) {
             long cjkTotal = 0L;
             int ci = start;
             while (ci < end) {
-                int b0 = text[ci] & 255;
+                int b0 = (int)NativeMemory.At<byte>(tp, ci);
                 if (b0 < 0x80) {
                     cjkTotal = cjkTotal + 500L;
                     ci = ci + 1;
@@ -190,26 +191,60 @@ public class PdfFont {
             return (double)cjkTotal * fontSize * 0.001;
         }
         int[] w = this.widths;
-        int wLen = w != null ? w.Length : 0;
+        if (w == null) {
+            long fallbackTotal = 0L;
+            int fi = start;
+            while (fi < end) {
+                int b0 = (int)NativeMemory.At<byte>(tp, fi);
+                if ((b0 == 0xC2 || b0 == 0xC3) && fi + 1 < end && (((int)NativeMemory.At<byte>(tp, fi + 1) & 0xC0) == 0x80)) {
+                    fi = fi + 2;
+                } else {
+                    fi = fi + 1;
+                }
+                fallbackTotal = fallbackTotal + 500L;
+            }
+            return (double)fallbackTotal * fontSize * 0.001;
+        }
+        int wLen = w.Length;
+        if (this.Monospace && wLen >= 95) {
+            long monoW = (long)NativeMemory.At<int>((nint)w, 0);
+            long monoTotal = 0L;
+            int mi = start;
+            while (mi < end) {
+                int b0 = (int)NativeMemory.At<byte>(tp, mi);
+                if (b0 >= 32 && b0 <= 126) {
+                    monoTotal = monoTotal + monoW;
+                    mi = mi + 1;
+                } else if ((b0 == 0xC2 || b0 == 0xC3) && mi + 1 < end && (((int)NativeMemory.At<byte>(tp, mi + 1) & 0xC0) == 0x80)) {
+                    monoTotal = monoTotal + 500L;
+                    mi = mi + 2;
+                } else {
+                    monoTotal = monoTotal + 500L;
+                    mi = mi + 1;
+                }
+            }
+            return (double)monoTotal * fontSize * 0.001;
+        }
+        nint wp = (nint)w;
         long total = 0L;
         int i = start;
         while (i < end) {
-            int b0 = text[i] & 255;
-            if ((b0 == 0xC2 || b0 == 0xC3) && i + 1 < end) {
-                int b1 = text[i + 1] & 255;
-                if ((b1 & 0xC0) == 0x80) {
+            int b0 = (int)NativeMemory.At<byte>(tp, i);
+            if (b0 < 128) {
+                int idx = b0 - 32;
+                if (idx >= 0 && idx < wLen) {
+                    total = total + (long)NativeMemory.At<int>(wp, idx);
+                } else {
                     total = total + 500L;
-                    i = i + 2;
-                    continue;
                 }
-            }
-            int idx = b0 - 32;
-            if (w != null && idx >= 0 && idx < wLen) {
-                total = total + (long)w[idx];
+                i = i + 1;
+            } else if ((b0 == 0xC2 || b0 == 0xC3) && i + 1 < end && (((int)NativeMemory.At<byte>(tp, i + 1) & 0xC0) == 0x80)) {
+                total = total + 500L;
+                i = i + 2;
             } else {
                 total = total + 500L;
+                i = i + 1;
             }
-            i = i + 1;
         }
         return (double)total * fontSize * 0.001;
     }

@@ -73,16 +73,22 @@ public class PdfTable {
         return this;
     }
 
-    // 加一行（数组形态）。
+    // 加一行（数组形态，单次列表分配）。
     public PdfTable AddRow(string[] cells) {
-        List<string> list = new List<string>();
-        if (cells != null) {
-            list.Reserve(cells.Length);
-            for (int i = 0; i < cells.Length; i = i + 1) {
-                list.Add(cells[i]);
-            }
+        int n = cells != null ? cells.Length : 0;
+        if (n != this.columns.Count) {
+            throw new PdfException(PdfError.InvalidArgument,
+                "PdfTable.AddRow: expected " + this.columns.Count.ToString() +
+                " cells, got " + n.ToString());
         }
-        return this.AddRow(list);
+        List<string> copy = new List<string>();
+        copy.Reserve(n);
+        for (int i = 0; i < n; i = i + 1) {
+            string cell = cells[i];
+            copy.Add(cell != null ? cell : "");
+        }
+        this.rows.Add(copy);
+        return this;
     }
 
     // 单元格内边距（点）。
@@ -138,10 +144,12 @@ public class PdfTable {
     public double MeasureHeight() {
         double total = 0.0;
         if (this.columns.Count > 0) {
-            total = total + this.RowHeight(this.HeaderCells(), this.headerFont, this.headerFontSize);
+            total = total + this.HeaderRowHeight();
         }
+        double lh = this.font.LineHeight(this.fontSize);
+        double pad2 = this.padding * 2.0;
         for (int i = 0; i < this.rows.Count; i = i + 1) {
-            total = total + this.RowHeight(this.rows[i], this.font, this.fontSize);
+            total = total + this.RowHeightPrecomputed(this.rows[i], lh, pad2);
         }
         return total;
     }
@@ -156,12 +164,23 @@ public class PdfTable {
         }
         double cursorY = y;
         double totalWidth = this.TotalWidth();
+        int colCount = this.columns.Count;
+        double pad = this.padding;
+        double pad2 = pad * 2.0;
 
         // 表头。
-        if (this.columns.Count > 0) {
-            List<string> headerCells = this.HeaderCells();
-            double rowHeight = this.RowHeight(headerCells, this.headerFont, this.headerFontSize);
-            this.DrawRow(page, headerCells, x, cursorY, rowHeight, this.headerFont, this.headerFontSize);
+        if (colCount > 0) {
+            double rowHeight = this.HeaderRowHeight();
+            double colX = x;
+            for (int i = 0; i < colCount; i = i + 1) {
+                PdfColumn column = this.columns[i];
+                string text = column.Header != null ? column.Header : "";
+                double innerWidth = column.Width - pad2;
+                if (innerWidth < 0.0) { innerWidth = 0.0; }
+                page.DrawTextInBox(colX + pad, cursorY + pad, innerWidth, text,
+                    column.Align, this.headerFont, this.headerFontSize, PdfColor.Black);
+                colX = colX + column.Width;
+            }
             cursorY = cursorY + rowHeight;
             if (this.borderWidth > 0.0) {
                 this.DrawLine(page, x, cursorY, x + totalWidth, cursorY);
@@ -169,20 +188,21 @@ public class PdfTable {
         }
 
         // 数据行。
+        double dataLh = this.font.LineHeight(this.fontSize);
         for (int i = 0; i < this.rows.Count; i = i + 1) {
             List<string> cells = this.rows[i];
-            double rowHeight = this.RowHeight(cells, this.font, this.fontSize);
-            this.DrawRow(page, cells, x, cursorY, rowHeight, this.font, this.fontSize);
+            double rowHeight = this.RowHeightPrecomputed(cells, dataLh, pad2);
+            this.DrawRow(page, cells, x, cursorY, rowHeight, this.font, this.fontSize, pad, pad2);
             cursorY = cursorY + rowHeight;
-            if (this.borderWidth > 0.0 && this.columns.Count > 0) {
+            if (this.borderWidth > 0.0 && colCount > 0) {
                 this.DrawLine(page, x, cursorY, x + totalWidth, cursorY);
             }
         }
 
         // 竖线（列边界）。
-        if (this.borderWidth > 0.0 && this.columns.Count > 0) {
+        if (this.borderWidth > 0.0 && colCount > 0) {
             double colX = x;
-            for (int i = 0; i < this.columns.Count; i = i + 1) {
+            for (int i = 0; i < colCount; i = i + 1) {
                 this.DrawLine(page, colX, y, colX, cursorY);
                 colX = colX + this.columns[i].Width;
             }
@@ -192,20 +212,22 @@ public class PdfTable {
         return cursorY - y;
     }
 
-    // 表头单元格。
-    private List<string> HeaderCells() {
-        List<string> cells = new List<string>();
+    // 表头行高（直接读取列定义，零临时 List 分配）。
+    private double HeaderRowHeight() {
+        double max = 0.0;
+        double lh = this.headerFont.LineHeight(this.headerFontSize);
+        double pad2 = this.padding * 2.0;
         for (int i = 0; i < this.columns.Count; i = i + 1) {
-            cells.Add(this.columns[i].Header);
+            string text = this.columns[i].Header;
+            double height = lh * PdfPage.CountLines(text != null ? text : "") + pad2;
+            if (height > max) { max = height; }
         }
-        return cells;
+        return max;
     }
 
-    // 一行的高度（取各单元格最大值）。
-    private double RowHeight(List<string> cells, PdfFont rowFont, double rowFontSize) {
+    // 一行的高度（取各单元格最大值，复用预计算行高与内边距）。
+    private double RowHeightPrecomputed(List<string> cells, double lh, double pad2) {
         double max = 0.0;
-        double lh = rowFont.LineHeight(rowFontSize);
-        double pad2 = this.padding * 2.0;
         for (int i = 0; i < cells.Count; i = i + 1) {
             string text = cells[i] != null ? cells[i] : "";
             double height = lh * PdfPage.CountLines(text) + pad2;
@@ -216,14 +238,16 @@ public class PdfTable {
 
     // 画一行（文字）。
     private void DrawRow(PdfPage page, List<string> cells, double x, double y,
-                         double rowHeight, PdfFont rowFont, double rowFontSize) {
+                         double rowHeight, PdfFont rowFont, double rowFontSize, double pad, double pad2) {
         double colX = x;
-        for (int i = 0; i < this.columns.Count; i = i + 1) {
+        int colCount = this.columns.Count;
+        int cellCount = cells.Count;
+        for (int i = 0; i < colCount; i = i + 1) {
             PdfColumn column = this.columns[i];
-            string text = i < cells.Count && cells[i] != null ? cells[i] : "";
-            double innerWidth = column.Width - this.padding * 2.0;
+            string text = i < cellCount && cells[i] != null ? cells[i] : "";
+            double innerWidth = column.Width - pad2;
             if (innerWidth < 0.0) { innerWidth = 0.0; }
-            page.DrawTextInBox(colX + this.padding, y + this.padding, innerWidth, text,
+            page.DrawTextInBox(colX + pad, y + pad, innerWidth, text,
                 column.Align, rowFont, rowFontSize, PdfColor.Black);
             colX = colX + column.Width;
         }

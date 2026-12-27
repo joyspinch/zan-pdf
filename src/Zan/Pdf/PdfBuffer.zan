@@ -40,7 +40,7 @@ public class PdfBuffer {
         }
         byte[] bigger = new byte[(int)cap];
         if (this.count > 0) {
-            Buffer.BlockCopy(this.data, 0, bigger, 0, this.count);
+            NativeMemory.Copy((nint)bigger, (nint)this.data, this.count);
         }
         this.data = bigger;
     }
@@ -52,7 +52,7 @@ public class PdfBuffer {
         if (len <= 0) { return; }
         int p = this.count;
         if ((long)p + (long)len > (long)this.data.Length) { this.Ensure(len); }
-        Buffer.CopyString(text, 0, this.data, p, len);
+        NativeMemory.Copy((nint)this.data + (nint)p, (nint)text, len);
         this.count = p + len;
     }
 
@@ -68,11 +68,7 @@ public class PdfBuffer {
         if (n <= 0) { return; }
         int p = this.count;
         if ((long)p + (long)n > (long)this.data.Length) { this.Ensure(n); }
-        Span<byte> src = new Span<byte>((nint)text, tlen);
-        Span<byte> dst = new Span<byte>((nint)this.data, this.data.Length);
-        for (int i = 0; i < n; i = i + 1) {
-            dst[p + i] = src[start + i];
-        }
+        NativeMemory.Copy((nint)this.data + (nint)p, (nint)text + (nint)start, n);
         this.count = p + n;
     }
 
@@ -82,7 +78,7 @@ public class PdfBuffer {
         int n = other.count;
         int p = this.count;
         if ((long)p + (long)n > (long)this.data.Length) { this.Ensure(n); }
-        Buffer.BlockCopy(other.data, 0, this.data, p, n);
+        NativeMemory.Copy((nint)this.data + (nint)p, (nint)other.data, n);
         this.count = p + n;
     }
 
@@ -99,28 +95,28 @@ public class PdfBuffer {
         }
         int p = this.count;
         if ((long)p + 21L > (long)this.data.Length) { this.Ensure(21); }
-        Span<byte> dst = new Span<byte>((nint)this.data, this.data.Length);
+        nint dst = (nint)this.data;
         if (value == 0L) {
-            dst[p] = 48;
+            NativeMemory.At<byte>(dst, p) = 48;
             this.count = p + 1;
             return;
         }
         long v = value;
         if (v < 0L) {
-            dst[p] = 45;
+            NativeMemory.At<byte>(dst, p) = 45;
             p = p + 1;
             v = -v;
         }
-        Span<byte> digits = new Span<byte>((nint)this.scratch, 24);
+        nint digits = (nint)this.scratch;
         int n = 0;
         while (v > 0L) {
             long q = v / 10L;
-            digits[n] = (byte)(48 + (int)(v - q * 10L));
+            NativeMemory.At<byte>(digits, n) = (byte)(48 + (int)(v - q * 10L));
             v = q;
             n = n + 1;
         }
         for (int i = n - 1; i >= 0; i = i - 1) {
-            dst[p] = digits[i];
+            NativeMemory.At<byte>(dst, p) = NativeMemory.At<byte>(digits, i);
             p = p + 1;
         }
         this.count = p;
@@ -131,10 +127,10 @@ public class PdfBuffer {
         int p = this.count;
         if ((long)p + 10L > (long)this.data.Length) { this.Ensure(10); }
         int v = value < 0 ? 0 : value;
-        Span<byte> dst = new Span<byte>((nint)this.data, this.data.Length);
+        nint dst = (nint)this.data;
         for (int i = 9; i >= 0; i = i - 1) {
             int q = v / 10;
-            dst[p + i] = (byte)(48 + (v - q * 10));
+            NativeMemory.At<byte>(dst, p + i) = (byte)(48 + (v - q * 10));
             v = q;
         }
         this.count = p + 10;
@@ -144,9 +140,76 @@ public class PdfBuffer {
     public void Raw(byte value) {
         int p = this.count;
         if (p >= this.data.Length) { this.Ensure(1); }
-        Span<byte> dst = new Span<byte>((nint)this.data, this.data.Length);
-        dst[p] = value;
+        NativeMemory.At<byte>((nint)this.data, p) = value;
         this.count = p + 1;
+    }
+
+    // 批量直写切片 [start, end) 的 UTF-16BE 大写十六进制编码（单次 Ensure，零中间数组分配）。
+    internal void WriteUtf16BeHexSlice(string text, int start, int end) {
+        if (text == null || end <= start) { return; }
+        int slen = end - start;
+        long worstL = (long)slen * 4L;
+        if (worstL > 2147483591L) {
+            throw new InvalidOperationException("PdfBuffer UTF-16BE hex exceeds capacity limit");
+        }
+        int p = this.count;
+        if ((long)p + worstL > (long)this.data.Length) { this.Ensure((int)worstL); }
+        nint src = (nint)text;
+        nint dst = (nint)this.data;
+        int i = start;
+        while (i < end) {
+            int b0 = (int)NativeMemory.At<byte>(src, i);
+            int cp = 0;
+            if (b0 < 0x80) {
+                cp = b0;
+                i = i + 1;
+            } else if ((b0 & 0xE0) == 0xC0 && i + 1 < end) {
+                cp = ((b0 & 0x1F) << 6) | ((int)NativeMemory.At<byte>(src, i + 1) & 0x3F);
+                i = i + 2;
+            } else if ((b0 & 0xF0) == 0xE0 && i + 2 < end) {
+                cp = ((b0 & 0x0F) << 12) | (((int)NativeMemory.At<byte>(src, i + 1) & 0x3F) << 6) | ((int)NativeMemory.At<byte>(src, i + 2) & 0x3F);
+                i = i + 3;
+            } else if ((b0 & 0xF8) == 0xF0 && i + 3 < end) {
+                cp = ((b0 & 0x07) << 18) | (((int)NativeMemory.At<byte>(src, i + 1) & 0x3F) << 12) | (((int)NativeMemory.At<byte>(src, i + 2) & 0x3F) << 6) | ((int)NativeMemory.At<byte>(src, i + 3) & 0x3F);
+                i = i + 4;
+            } else {
+                cp = 0x3F;
+                i = i + 1;
+            }
+            if (cp <= 0xFFFF) {
+                int n0 = (cp >> 12) & 15;
+                int n1 = (cp >> 8) & 15;
+                int n2 = (cp >> 4) & 15;
+                int n3 = cp & 15;
+                NativeMemory.At<byte>(dst, p) = (byte)(n0 < 10 ? (n0 + 48) : (n0 + 55));
+                NativeMemory.At<byte>(dst, p + 1) = (byte)(n1 < 10 ? (n1 + 48) : (n1 + 55));
+                NativeMemory.At<byte>(dst, p + 2) = (byte)(n2 < 10 ? (n2 + 48) : (n2 + 55));
+                NativeMemory.At<byte>(dst, p + 3) = (byte)(n3 < 10 ? (n3 + 48) : (n3 + 55));
+                p = p + 4;
+            } else {
+                int u = cp - 0x10000;
+                int hi = 0xD800 + (u >> 10);
+                int lo = 0xDC00 + (u & 0x3FF);
+                int h0 = (hi >> 12) & 15;
+                int h1 = (hi >> 8) & 15;
+                int h2 = (hi >> 4) & 15;
+                int h3 = hi & 15;
+                NativeMemory.At<byte>(dst, p) = (byte)(h0 < 10 ? (h0 + 48) : (h0 + 55));
+                NativeMemory.At<byte>(dst, p + 1) = (byte)(h1 < 10 ? (h1 + 48) : (h1 + 55));
+                NativeMemory.At<byte>(dst, p + 2) = (byte)(h2 < 10 ? (h2 + 48) : (h2 + 55));
+                NativeMemory.At<byte>(dst, p + 3) = (byte)(h3 < 10 ? (h3 + 48) : (h3 + 55));
+                int l0 = (lo >> 12) & 15;
+                int l1 = (lo >> 8) & 15;
+                int l2 = (lo >> 4) & 15;
+                int l3 = lo & 15;
+                NativeMemory.At<byte>(dst, p + 4) = (byte)(l0 < 10 ? (l0 + 48) : (l0 + 55));
+                NativeMemory.At<byte>(dst, p + 5) = (byte)(l1 < 10 ? (l1 + 48) : (l1 + 55));
+                NativeMemory.At<byte>(dst, p + 6) = (byte)(l2 < 10 ? (l2 + 48) : (l2 + 55));
+                NativeMemory.At<byte>(dst, p + 7) = (byte)(l3 < 10 ? (l3 + 48) : (l3 + 55));
+                p = p + 8;
+            }
+        }
+        this.count = p;
     }
 
     // 批量直写切片 [start, end) 的转义 PDF 字面量字节流；遇到不可编码字节时返回其索引，全部成功返回 -1。
@@ -162,19 +225,19 @@ public class PdfBuffer {
         int worst = (int)worstL;
         int p = this.count;
         if ((long)p + worstL > (long)this.data.Length) { this.Ensure(worst); }
-        Span<byte> src = new Span<byte>((nint)text, text.Length);
-        Span<byte> dst = new Span<byte>((nint)this.data, this.data.Length);
+        nint src = (nint)text;
+        nint dst = (nint)this.data;
         int i = start;
         while (i < end) {
-            int b0 = src[i];
+            int b0 = (int)NativeMemory.At<byte>(src, i);
             if (b0 < 128) {
                 if (b0 >= 32 && b0 <= 126) {
                     if (b0 == 92 || b0 == 40 || b0 == 41) {
-                        dst[p] = 92;
-                        dst[p + 1] = (byte)b0;
+                        NativeMemory.At<byte>(dst, p) = 92;
+                        NativeMemory.At<byte>(dst, p + 1) = (byte)b0;
                         p = p + 2;
                     } else {
-                        dst[p] = (byte)b0;
+                        NativeMemory.At<byte>(dst, p) = (byte)b0;
                         p = p + 1;
                     }
                     i = i + 1;
@@ -183,7 +246,7 @@ public class PdfBuffer {
                     return i;
                 }
             } else if ((b0 == 194 || b0 == 195) && i + 1 < end) {
-                int b1 = src[i + 1];
+                int b1 = (int)NativeMemory.At<byte>(src, i + 1);
                 if ((b1 & 192) != 128) {
                     this.count = p;
                     return i;
@@ -193,10 +256,10 @@ public class PdfBuffer {
                     this.count = p;
                     return i;
                 }
-                dst[p] = 92;
-                dst[p + 1] = (byte)(48 + ((cp >> 6) & 7));
-                dst[p + 2] = (byte)(48 + ((cp >> 3) & 7));
-                dst[p + 3] = (byte)(48 + (cp & 7));
+                NativeMemory.At<byte>(dst, p) = 92;
+                NativeMemory.At<byte>(dst, p + 1) = (byte)(48 + ((cp >> 6) & 7));
+                NativeMemory.At<byte>(dst, p + 2) = (byte)(48 + ((cp >> 3) & 7));
+                NativeMemory.At<byte>(dst, p + 3) = (byte)(48 + (cp & 7));
                 p = p + 4;
                 i = i + 2;
             } else {
@@ -208,16 +271,16 @@ public class PdfBuffer {
         return -1;
     }
 
-    // 追加一个数（PDF 数字格式，最多三位小数，单次 Ensure + Span 直写零堆分配；拒绝 NaN/Infinity/超范围值防产出损坏 PDF）。
+    // 追加一个数（PDF 数字格式，最多三位小数，单次 Ensure + 直写零堆分配；拒绝 NaN/Infinity/超范围值防产出损坏 PDF）。
     public void Number(double value) {
         if (value != value || (value - value) != 0.0 || value >= 9223372036854774784.0 || value <= -9223372036854774784.0) {
             throw new PdfException(PdfError.InvalidArgument, "PdfBuffer.Number: non-finite or out-of-range number");
         }
         int p = this.count;
         if ((long)p + 28L > (long)this.data.Length) { this.Ensure(28); }
-        Span<byte> dst = new Span<byte>((nint)this.data, this.data.Length);
+        nint dst = (nint)this.data;
         if (value < 0.0) {
-            dst[p] = 45;
+            NativeMemory.At<byte>(dst, p) = 45;
             p = p + 1;
             value = -value;
         }
@@ -229,7 +292,7 @@ public class PdfBuffer {
             thousandths = thousandths - 1000L;
         }
         if (whole == 0L) {
-            dst[p] = 48;
+            NativeMemory.At<byte>(dst, p) = 48;
             p = p + 1;
         } else if (whole < 1000L) {
             int w = (int)whole;
@@ -237,31 +300,31 @@ public class PdfBuffer {
                 int h = w / 100;
                 int r = w - h * 100;
                 int t1 = r / 10;
-                dst[p] = (byte)(48 + h);
-                dst[p + 1] = (byte)(48 + t1);
-                dst[p + 2] = (byte)(48 + (r - t1 * 10));
+                NativeMemory.At<byte>(dst, p) = (byte)(48 + h);
+                NativeMemory.At<byte>(dst, p + 1) = (byte)(48 + t1);
+                NativeMemory.At<byte>(dst, p + 2) = (byte)(48 + (r - t1 * 10));
                 p = p + 3;
             } else if (w >= 10) {
                 int t1 = w / 10;
-                dst[p] = (byte)(48 + t1);
-                dst[p + 1] = (byte)(48 + (w - t1 * 10));
+                NativeMemory.At<byte>(dst, p) = (byte)(48 + t1);
+                NativeMemory.At<byte>(dst, p + 1) = (byte)(48 + (w - t1 * 10));
                 p = p + 2;
             } else {
-                dst[p] = (byte)(48 + w);
+                NativeMemory.At<byte>(dst, p) = (byte)(48 + w);
                 p = p + 1;
             }
         } else {
-            Span<byte> digits = new Span<byte>((nint)this.scratch, 24);
+            nint digits = (nint)this.scratch;
             long v = whole;
             int dn = 0;
             while (v > 0L) {
                 long q = v / 10L;
-                digits[dn] = (byte)(48 + (int)(v - q * 10L));
+                NativeMemory.At<byte>(digits, dn) = (byte)(48 + (int)(v - q * 10L));
                 v = q;
                 dn = dn + 1;
             }
             for (int i = dn - 1; i >= 0; i = i - 1) {
-                dst[p] = digits[i];
+                NativeMemory.At<byte>(dst, p) = NativeMemory.At<byte>(digits, i);
                 p = p + 1;
             }
         }
@@ -269,20 +332,20 @@ public class PdfBuffer {
             this.count = p;
             return;
         }
-        dst[p] = 46;
+        NativeMemory.At<byte>(dst, p) = 46;
         p = p + 1;
         int t = (int)thousandths;
         int d1 = t / 100;
         int rem = t - d1 * 100;
         int d2 = rem / 10;
         int d3 = rem - d2 * 10;
-        dst[p] = (byte)(48 + d1);
+        NativeMemory.At<byte>(dst, p) = (byte)(48 + d1);
         p = p + 1;
         if (d2 != 0 || d3 != 0) {
-            dst[p] = (byte)(48 + d2);
+            NativeMemory.At<byte>(dst, p) = (byte)(48 + d2);
             p = p + 1;
             if (d3 != 0) {
-                dst[p] = (byte)(48 + d3);
+                NativeMemory.At<byte>(dst, p) = (byte)(48 + d3);
                 p = p + 1;
             }
         }
@@ -293,12 +356,12 @@ public class PdfBuffer {
     public byte[] ToArray() {
         byte[] out2 = new byte[this.count];
         if (this.count > 0) {
-            Buffer.BlockCopy(this.data, 0, out2, 0, this.count);
+            NativeMemory.Copy((nint)out2, (nint)this.data, this.count);
         }
         return out2;
     }
 
-    // 数字转 PDF 字面量（不依赖 locale 的定点格式）。
+    // 数字转 PDF 字面量（不依赖 locale 的定点格式，单次定长字符串分配）。
     //
     // **为什么不用 `Convert.ToString`**：不同 locale 的小数点与千分位不同，
     // 写进 PDF 会让阅读器解析出错误的坐标。
@@ -306,8 +369,10 @@ public class PdfBuffer {
         if (value != value || (value - value) != 0.0 || value >= 9223372036854774784.0 || value <= -9223372036854774784.0) {
             throw new PdfException(PdfError.InvalidArgument, "PdfBuffer.Format: non-finite or out-of-range number");
         }
+        bool neg = false;
         if (value < 0.0) {
-            return "-" + PdfBuffer.Format(-value);
+            neg = true;
+            value = -value;
         }
         double intPart = Math.Floor(value);
         long whole = (long)intPart;
@@ -316,20 +381,64 @@ public class PdfBuffer {
             whole = whole + 1L;
             thousandths = thousandths - 1000L;
         }
-        if (thousandths == 0L) { return whole.ToString(); }
-        StringBuilder sb = new StringBuilder();
-        sb.Append(whole);
-        sb.Append(".");
-        int d1 = (int)(thousandths / 100L);
-        int d2 = (int)((thousandths / 10L) % 10L);
-        int d3 = (int)(thousandths % 10L);
-        sb.Append(d1);
-        if (d2 != 0 || d3 != 0) {
-            sb.Append(d2);
-            if (d3 != 0) {
-                sb.Append(d3);
+        int wholeLen = 1;
+        if (whole >= 10L) {
+            if (whole < 100L) { wholeLen = 2; }
+            else if (whole < 1000L) { wholeLen = 3; }
+            else if (whole < 10000L) { wholeLen = 4; }
+            else {
+                wholeLen = 0;
+                long tmp = whole;
+                while (tmp > 0L) {
+                    wholeLen = wholeLen + 1;
+                    tmp = tmp / 10L;
+                }
             }
         }
-        return sb.ToString();
+        int d1 = 0;
+        int d2 = 0;
+        int d3 = 0;
+        int fracLen = 0;
+        if (thousandths != 0L) {
+            int t = (int)thousandths;
+            d1 = t / 100;
+            int rem = t - d1 * 100;
+            d2 = rem / 10;
+            d3 = rem - d2 * 10;
+            if (d3 != 0) { fracLen = 4; }
+            else if (d2 != 0) { fracLen = 3; }
+            else { fracLen = 2; }
+        }
+        int signLen = neg ? 1 : 0;
+        int totalLen = signLen + wholeLen + fracLen;
+        string res = ZanCoreRt.StrAlloc((long)totalLen);
+        nint dp = (nint)res;
+        if (neg) {
+            NativeMemory.At<byte>(dp, 0) = 45;
+        }
+        int pos = signLen + wholeLen - 1;
+        if (whole == 0L) {
+            NativeMemory.At<byte>(dp, pos) = 48;
+        } else {
+            long v = whole;
+            while (v > 0L) {
+                long q = v / 10L;
+                NativeMemory.At<byte>(dp, pos) = (byte)(48 + (int)(v - q * 10L));
+                v = q;
+                pos = pos - 1;
+            }
+        }
+        if (fracLen > 0) {
+            int fp = signLen + wholeLen;
+            NativeMemory.At<byte>(dp, fp) = 46;
+            NativeMemory.At<byte>(dp, fp + 1) = (byte)(48 + d1);
+            if (fracLen >= 3) {
+                NativeMemory.At<byte>(dp, fp + 2) = (byte)(48 + d2);
+                if (fracLen == 4) {
+                    NativeMemory.At<byte>(dp, fp + 3) = (byte)(48 + d3);
+                }
+            }
+        }
+        return res;
     }
 }

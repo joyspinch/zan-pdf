@@ -196,11 +196,12 @@ public static class PdfWriter {
     private static bool HasNonLatin1(string s) {
         if (s == null) { return false; }
         int len = s.Length;
+        nint sp = (nint)s;
         for (int i = 0; i < len; i = i + 1) {
-            int b0 = s[i] & 255;
+            int b0 = (int)NativeMemory.At<byte>(sp, i);
             if (b0 < 128) { continue; }
             if ((b0 == 194 || b0 == 195) && i + 1 < len) {
-                int b1 = s[i + 1] & 255;
+                int b1 = (int)NativeMemory.At<byte>(sp, i + 1);
                 if ((b1 & 192) == 128) {
                     i = i + 1;
                     continue;
@@ -211,43 +212,8 @@ public static class PdfWriter {
         return false;
     }
 
-    private static void WriteHex4(PdfBuffer buf, int u16) {
-        int[] nibs = new int[] { (u16 >> 12) & 15, (u16 >> 8) & 15, (u16 >> 4) & 15, u16 & 15 };
-        for (int k = 0; k < 4; k = k + 1) {
-            int nib = nibs[k];
-            buf.Raw(nib < 10 ? (nib + 48) : (nib + 55));
-        }
-    }
-
     private static void WriteUtf16BeHexSlice(PdfBuffer buf, string text, int start, int end) {
-        int i = start;
-        while (i < end) {
-            int b0 = text[i] & 255;
-            int cp = 0;
-            if (b0 < 0x80) {
-                cp = b0;
-                i = i + 1;
-            } else if ((b0 & 0xE0) == 0xC0 && i + 1 < end) {
-                cp = ((b0 & 0x1F) << 6) | (text[i + 1] & 0x3F);
-                i = i + 2;
-            } else if ((b0 & 0xF0) == 0xE0 && i + 2 < end) {
-                cp = ((b0 & 0x0F) << 12) | ((text[i + 1] & 0x3F) << 6) | (text[i + 2] & 0x3F);
-                i = i + 3;
-            } else if ((b0 & 0xF8) == 0xF0 && i + 3 < end) {
-                cp = ((b0 & 0x07) << 18) | ((text[i + 1] & 0x3F) << 12) | ((text[i + 2] & 0x3F) << 6) | (text[i + 3] & 0x3F);
-                i = i + 4;
-            } else {
-                cp = 0x3F;
-                i = i + 1;
-            }
-            if (cp <= 0xFFFF) {
-                PdfWriter.WriteHex4(buf, cp);
-            } else {
-                int u = cp - 0x10000;
-                PdfWriter.WriteHex4(buf, 0xD800 + (u >> 10));
-                PdfWriter.WriteHex4(buf, 0xDC00 + (u & 0x3FF));
-            }
-        }
+        buf.WriteUtf16BeHexSlice(text, start, end);
     }
 
     // 页面内容流（PDF 操作符，直写 PdfBuffer）。
@@ -323,14 +289,14 @@ public static class PdfWriter {
         double lineHeight = g.Font.LineHeight(g.FontSize);
         double ascent = g.Font.AscentAt(g.FontSize);
         int textLen = text.Length;
-        Span<byte> tb = textLen > 0 ? new Span<byte>((nint)text, textLen) : new Span<byte>((nint)0, 0);
+        nint tp = textLen > 0 ? (nint)text : (nint)0;
         int start = 0;
         int lineIdx = 0;
         while (true) {
             int eol = -1;
             int nextStart = textLen;
             for (int k = start; k < textLen; k = k + 1) {
-                int ch = tb[k];
+                int ch = (int)NativeMemory.At<byte>(tp, k);
                 if (ch <= 13) {
                     if (ch == 10) {
                         eol = k;
@@ -339,7 +305,7 @@ public static class PdfWriter {
                     }
                     if (ch == 13) {
                         eol = k;
-                        nextStart = (k + 1 < textLen && tb[k + 1] == 10) ? (k + 2) : (k + 1);
+                        nextStart = (k + 1 < textLen && NativeMemory.At<byte>(tp, k + 1) == 10) ? (k + 2) : (k + 1);
                         break;
                     }
                 }
@@ -368,7 +334,7 @@ public static class PdfWriter {
             buf.Number(baseline);
             if (g.Font.IsCjk) {
                 buf.Ascii(" Tm\n<");
-                PdfWriter.WriteUtf16BeHexSlice(buf, text, start, end);
+                buf.WriteUtf16BeHexSlice(text, start, end);
                 buf.Ascii("> Tj\nET\n");
             } else {
                 buf.Ascii(" Tm\n(");
@@ -408,7 +374,7 @@ public static class PdfWriter {
         PdfWriter.WriteEscapedTextSlice(buf, text, 0, text.Length);
     }
 
-    // 直写切片 [start, end) 的转义 PDF 字面量字节流（批量 Span 直写，仅异常字节走报错路径）。
+    // 直写切片 [start, end) 的转义 PDF 字面量字节流（批量直写，仅异常字节走报错路径）。
     private static void WriteEscapedTextSlice(PdfBuffer buf, string text, int start, int end) {
         int badIdx = buf.WritePdfEscapedFast(text, start, end);
         if (badIdx < 0) { return; }
@@ -434,7 +400,7 @@ public static class PdfWriter {
             " cannot be encoded with the standard 14 fonts");
     }
 
-    // 转义 PDF 字面量字符串里的特殊字符（公开兼容 API，按 UTF-8 码点解码）。
+    // 转义 PDF 字面量字符串里的特殊字符（公开兼容 API，按 UTF-8 码点解码，单次定长分配）。
     //
     // `\`、`(`、`)` 必须转义；Latin-1（U+00A0..U+00FF）走八进制转义（WinAnsi 高位区）。
     // 编码不出来的字符（控制字符、U+007F..U+009F、> U+00FF）当场报错。
@@ -443,39 +409,33 @@ public static class PdfWriter {
         int len = text.Length;
         if (len == 0) { return ""; }
         nint tp = (nint)text;
-        Span<byte> tb = new Span<byte>(tp, len);
-        int i = 0;
-        while (i < len) {
-            int b0 = tb[i];
+        int firstSpecial = 0;
+        while (firstSpecial < len) {
+            int b0 = (int)NativeMemory.At<byte>(tp, firstSpecial);
             if (b0 >= 32 && b0 <= 126 && b0 != 92 && b0 != 40 && b0 != 41) {
-                i = i + 1;
+                firstSpecial = firstSpecial + 1;
                 continue;
             }
             break;
         }
-        if (i == len) { return text; }
-        StringBuilder sb = new StringBuilder(len + 8);
-        int runStart = 0;
+        if (firstSpecial == len) { return text; }
+
+        // 第一遍：校验并计算精确输出长度。
+        long outLen = (long)firstSpecial;
+        int i = firstSpecial;
         while (i < len) {
-            int b0 = tb[i];
-            if (b0 >= 32 && b0 <= 126 && b0 != 92 && b0 != 40 && b0 != 41) {
-                i = i + 1;
-                continue;
-            }
-            if (i > runStart) {
-                sb.Append(new StringView(tp + (nint)runStart, i - runStart));
-            }
-            if (b0 == 92) {
-                sb.Append("\\\\");
-                i = i + 1;
-            } else if (b0 == 40) {
-                sb.Append("\\(");
-                i = i + 1;
-            } else if (b0 == 41) {
-                sb.Append("\\)");
-                i = i + 1;
+            int b0 = (int)NativeMemory.At<byte>(tp, i);
+            if (b0 < 128) {
+                if (b0 >= 32 && b0 <= 126) {
+                    outLen = outLen + ((b0 == 92 || b0 == 40 || b0 == 41) ? 2L : 1L);
+                    i = i + 1;
+                } else {
+                    throw new PdfException(PdfError.UnencodableCharacter,
+                        "PdfWriter: the character 0x" + PdfWriter.HexCode(b0) +
+                        " cannot be encoded with the standard 14 fonts");
+                }
             } else if ((b0 == 194 || b0 == 195) && i + 1 < len) {
-                int b1 = tb[i + 1];
+                int b1 = (int)NativeMemory.At<byte>(tp, i + 1);
                 if ((b1 & 192) != 128) {
                     throw new PdfException(PdfError.UnencodableCharacter,
                         "PdfWriter: invalid UTF-8 byte sequence");
@@ -486,22 +446,46 @@ public static class PdfWriter {
                         "PdfWriter: the character 0x" + PdfWriter.HexCode(cp) +
                         " cannot be encoded with the standard 14 fonts");
                 }
-                sb.Append("\\");
-                sb.Append((cp >> 6) & 7);
-                sb.Append((cp >> 3) & 7);
-                sb.Append(cp & 7);
+                outLen = outLen + 4L;
                 i = i + 2;
             } else {
                 throw new PdfException(PdfError.UnencodableCharacter,
                     "PdfWriter: the character 0x" + PdfWriter.HexCode(b0) +
                     " cannot be encoded with the standard 14 fonts");
             }
-            runStart = i;
         }
-        if (runStart == 0) { return text; }
-        if (runStart < len) {
-            sb.Append(text.Substring(runStart, len - runStart));
+
+        // 第二遍：单次分配并直写结果。
+        string res = ZanCoreRt.StrAlloc(outLen);
+        nint dp = (nint)res;
+        if (firstSpecial > 0) {
+            NativeMemory.Copy(dp, tp, firstSpecial);
         }
-        return sb.ToString();
+        int p = firstSpecial;
+        i = firstSpecial;
+        while (i < len) {
+            int b0 = (int)NativeMemory.At<byte>(tp, i);
+            if (b0 < 128) {
+                if (b0 == 92 || b0 == 40 || b0 == 41) {
+                    NativeMemory.At<byte>(dp, p) = 92;
+                    NativeMemory.At<byte>(dp, p + 1) = (byte)b0;
+                    p = p + 2;
+                } else {
+                    NativeMemory.At<byte>(dp, p) = (byte)b0;
+                    p = p + 1;
+                }
+                i = i + 1;
+            } else {
+                int b1 = (int)NativeMemory.At<byte>(tp, i + 1);
+                int cp = ((b0 & 31) << 6) | (b1 & 63);
+                NativeMemory.At<byte>(dp, p) = 92;
+                NativeMemory.At<byte>(dp, p + 1) = (byte)(48 + ((cp >> 6) & 7));
+                NativeMemory.At<byte>(dp, p + 2) = (byte)(48 + ((cp >> 3) & 7));
+                NativeMemory.At<byte>(dp, p + 3) = (byte)(48 + (cp & 7));
+                p = p + 4;
+                i = i + 2;
+            }
+        }
+        return res;
     }
 }
