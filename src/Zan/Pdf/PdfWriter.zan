@@ -184,7 +184,7 @@ public static class PdfWriter {
             PdfPage page = doc.Page(p);
             int gc = page.GraphicsCount();
             for (int i = 0; i < gc; i = i + 1) {
-                PdfGraphics g = page.At(i);
+                PdfGraphics? g = page.At(i);
                 if (g != null && g.Kind == PdfGraphicsKind.Text && g.Font != null && g.Font.IsCjk) {
                     return true;
                 }
@@ -221,7 +221,7 @@ public static class PdfWriter {
         double height = page.Size.Height;
         int gCount = page.GraphicsCount();
         for (int i = 0; i < gCount; i = i + 1) {
-            PdfGraphics g = page.At(i);
+            PdfGraphics? g = page.At(i);
             if (g == null) { continue; }
             if (g.Kind == PdfGraphicsKind.Line) {
                 buf.Number(g.LineWidth);

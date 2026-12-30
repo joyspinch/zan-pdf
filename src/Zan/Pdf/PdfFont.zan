@@ -27,7 +27,7 @@ public class PdfFont {
     public bool IsCjk;
 
     // 字符宽度表（码位 32..126）。
-    private int[] widths;
+    private int[]? widths;
 
     private static PdfFont cachedHelvetica;
     private static PdfFont cachedHelveticaBold;
@@ -37,7 +37,7 @@ public class PdfFont {
     private static PdfFont cachedCjkSong;
     private static object fontLock = new object();
 
-    private PdfFont(string resourceName, string baseFont, int ascent, int descent, bool monospace, int[] widths) {
+    private PdfFont(string resourceName, string baseFont, int ascent, int descent, bool monospace, int[]? widths) {
         this.ResourceName = resourceName;
         this.BaseFont = baseFont;
         this.Ascent = ascent;
@@ -148,9 +148,10 @@ public class PdfFont {
     // 字符宽度（1/1000 em）。未收录的码位按 500 估。
     public int WidthOf(int code) {
         if (this.widths == null) { return 500; }
+        int[]? ws = this.widths;
         int index = code - 32;
-        if (index < 0 || index >= this.widths.Length) { return 500; }
-        return this.widths[index];
+        if (ws == null || index < 0 || index >= ws.Length) { return 500; }
+        return ws[index];
     }
 
     // 文本宽度（点）。
@@ -190,7 +191,7 @@ public class PdfFont {
             }
             return (double)cjkTotal * fontSize * 0.001;
         }
-        int[] w = this.widths;
+        int[]? w = this.widths;
         if (w == null) {
             long fallbackTotal = 0L;
             int fi = start;

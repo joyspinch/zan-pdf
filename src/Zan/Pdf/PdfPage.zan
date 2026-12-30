@@ -33,7 +33,7 @@ public class PdfPage {
     public int GraphicsCount() { return this.graphics.Count; }
 
     // 取指令（越界返回 null）。
-    public PdfGraphics At(int index) {
+    public PdfGraphics? At(int index) {
         if (index < 0 || index >= this.graphics.Count) { return null; }
         return this.graphics[index];
     }
